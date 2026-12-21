@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { authMiddleware } from "@/lib/auth/middleware";
 
 export type WikiLang = "pt" | "en";
 
@@ -242,6 +243,7 @@ export async function collectGroup(lang: WikiLang, category: string): Promise<{ 
 
 export const researchWiki = createServerFn({ method: "GET" })
   .validator((data: { q: string; lang: string }) => data)
+  .middleware([authMiddleware])
   .handler(async ({ data }): Promise<{ ok: true; groups: WikiGroup[] } | { ok: false; error: string }> => {
     const q = String(data?.q ?? "").trim().slice(0, 140);
     const lang = asLang(data?.lang);
@@ -257,6 +259,7 @@ export const researchWiki = createServerFn({ method: "GET" })
 
 export const loadGroup = createServerFn({ method: "GET" })
   .validator((data: { category: string; lang: string }) => data)
+  .middleware([authMiddleware])
   .handler(async ({ data }): Promise<{ ok: true; group: Pick<WikiGroup, "articles" | "more" | "pages"> } | { ok: false; error: string }> => {
     const category = String(data?.category ?? "").trim().slice(0, 180);
     const lang = asLang(data?.lang);
@@ -273,6 +276,7 @@ export const loadGroup = createServerFn({ method: "GET" })
 
 export const fetchArticle = createServerFn({ method: "GET" })
   .validator((data: { title: string; lang: string }) => data)
+  .middleware([authMiddleware])
   .handler(async ({ data }): Promise<{ ok: true; article: WikiArticle } | { ok: false; error: string }> => {
     const title = String(data?.title ?? "").trim().slice(0, 180);
     const lang = asLang(data?.lang);

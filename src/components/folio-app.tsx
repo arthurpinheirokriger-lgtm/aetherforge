@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Link } from "@tanstack/react-router";
 import { Line, LineChart, ResponsiveContainer } from "recharts";
 import { Pause, Play, RotateCcw, Search } from "lucide-react";
 import { saveAdvance } from "@/lib/advances";
+import { UserButton } from "@/lib/auth/gates";
 import { corpusText, isArticle, MIN_CORPUS } from "@/lib/corpus";
 import { LESSONS } from "@/lib/trainer/lessons";
 import { M5_PLAN, EN_WIKI_CHARS, TARGET_CHARS, wikiShare } from "@/lib/trainer/scale";
@@ -501,10 +503,19 @@ type WorkerMsg =
         <div>
           <p className="text-xs font-medium tracking-widest text-muted uppercase">Laboratório</p>
           <h1 className="mt-2 font-display text-5xl leading-none tracking-tight text-balance">Folio</h1>
+          <nav className="mt-3 flex gap-4 text-sm">
+            <span>Caderno</span>
+            <Link to="/forja" className="text-muted">
+              Forja
+            </Link>
+          </nav>
         </div>
-        <p className="max-w-sm text-sm leading-relaxed text-pretty text-muted">
-          Um modelo pequeno, treinado só com os artigos que você põe no caderno.
-        </p>
+        <div className="flex flex-col items-start gap-3 md:items-end">
+          <UserButton />
+          <p className="max-w-sm text-sm leading-relaxed text-pretty text-muted">
+            Um modelo pequeno, treinado só com os artigos que você põe no caderno.
+          </p>
+        </div>
       </header>
 
       <main className="mx-auto grid min-w-0 max-w-6xl gap-4 px-4 pb-16 md:grid-cols-2 md:px-6 [&>section]:min-w-0">

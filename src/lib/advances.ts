@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createServerFn } from "@tanstack/react-start";
+import { authMiddleware } from "@/lib/auth/middleware";
 
 const DIR = join(process.cwd(), "avancos");
 
@@ -16,6 +17,7 @@ type Advance = {
 
 export const saveAdvance = createServerFn({ method: "POST" })
   .validator((data: Advance) => data)
+  .middleware([authMiddleware])
   .handler(async ({ data }) => {
     const step = Number(data?.step);
     if (!Number.isFinite(step) || step < 0) return { ok: false as const, error: "Passo inválido." };
