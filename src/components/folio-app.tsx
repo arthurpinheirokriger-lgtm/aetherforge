@@ -1,16 +1,103 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { Line, LineChart, ResponsiveContainer } from "recharts";
 import { Pause, Play, RotateCcw, Search } from "lucide-react";
 import { saveAdvance } from "@/lib/advances";
 import { UserButton } from "@/lib/auth/gates";
 import { corpusText, isArticle, MIN_CORPUS } from "@/lib/corpus";
+import { portIdPrefix } from "@/lib/preview-path-prefix";
 import { LESSONS } from "@/lib/trainer/lessons";
 import { M5_PLAN, EN_WIKI_CHARS, TARGET_CHARS, wikiShare } from "@/lib/trainer/scale";
-import { fetchArticle, loadGroup, researchWiki, type WikiArticle, type WikiGroup, type WikiLang } from "@/lib/wiki";
+import { fetchArticle, fetchArticles, loadGroup, researchWiki, type WikiArticle, type WikiGroup, type WikiLang } from "@/lib/wiki";
 import type { ModelFile } from "@/lib/trainer/gpt";
 
 const STORAGE_KEY = "folio-notebook-v1";
+const PACK_URL = "/caderno/artigos.json";
+
+type SavedNotebook = {
+  lang?: WikiLang;
+  articles?: unknown[];
+  prompt?: string;
+  temperature?: number;
+  pack?: number;
+};
+
+function downloadProgram(event: MouseEvent<HTMLAnchorElement>) {
+  const prefix = portIdPrefix(window.location.pathname);
+  if (!prefix) return;
+  event.preventDefault();
+  const link = document.createElement("a");
+  link.href = `${prefix}/baixar/Folio-Programa.dmg`;
+  link.download = "Folio-Programa.dmg";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("folio-notebook", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("state");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function readNotebook(): Promise<SavedNotebook | null> {
+  try {
+    const db = await openDb();
+    const saved = await new Promise<SavedNotebook | null>((resolve, reject) => {
+      const request = db.transaction("state", "readonly").objectStore("state").get("notebook");
+      request.onsuccess = () => resolve((request.result as SavedNotebook) ?? null);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    return saved;
+  } catch {
+    return null;
+  }
+}
+
+async function writeNotebook(value: SavedNotebook): Promise<boolean> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("state", "readwrite");
+      tx.objectStore("state").put(value, "notebook");
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readLocalNotebook(): SavedNotebook | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as SavedNotebook) : null;
+  } catch {
+    return null;
+  }
+}
+
+function keptArticles(value: unknown): WikiArticle[] {
+  return Array.isArray(value) ? value.filter(isArticle) : [];
+}
+
+function mergeArticles(current: WikiArticle[], incoming: WikiArticle[]): WikiArticle[] {
+  const seen = new Set(current.map((row) => `${row.lang}:${row.pageid || row.title}`));
+  const next = [...current];
+  for (const article of incoming) {
+    const key = `${article.lang}:${article.pageid || article.title}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    next.push(article);
+  }
+  return next;
+}
 const SPEEDS = [1, 2, 4, 8] as const;
 const VEZES = [100, 500, 2000] as const;
 const TIMES = [
@@ -64,6 +151,7 @@ function formatNum(value: number, digits = 0) {
 
 export function FolioApp() {
   const [hydrated, setHydrated] = useState(false);
+  const [pack, setPack] = useState(0);
   const [lang, setLang] = useState<WikiLang>("pt");
   const [articles, setArticles] = useState<WikiArticle[]>([]);
   const [query, setQuery] = useState("");
@@ -111,34 +199,53 @@ export function FolioApp() {
   const stale = trainedText.length > 0 && trainedText !== text;
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const saved = JSON.parse(raw) as {
-          lang?: WikiLang;
-          articles?: unknown[];
-          prompt?: string;
-          temperature?: number;
-        };
-        if (saved.lang === "pt" || saved.lang === "en") setLang(saved.lang);
-        if (Array.isArray(saved.articles)) setArticles(saved.articles.filter(isArticle));
-        if (typeof saved.prompt === "string") setPrompt(saved.prompt);
-        if (typeof saved.temperature === "number") setTemperature(saved.temperature);
+    let cancel = false;
+    (async () => {
+      const stored = (await readNotebook()) ?? readLocalNotebook();
+      if (cancel) return;
+      if (stored?.lang === "pt" || stored?.lang === "en") setLang(stored.lang);
+      if (typeof stored?.prompt === "string") setPrompt(stored.prompt);
+      if (typeof stored?.temperature === "number") setTemperature(stored.temperature);
+      let next = keptArticles(stored?.articles);
+      let version = stored?.pack === 1 ? 1 : 0;
+      if (version !== 1) {
+        try {
+          const prefix = portIdPrefix(window.location.pathname) ?? "";
+          const response = await fetch(`${prefix}/caderno/artigos.json`);
+          if (!response.ok) throw new Error(String(response.status));
+          const payload = (await response.json()) as { articles?: unknown[] };
+          const incoming = keptArticles(payload.articles);
+          next = mergeArticles(next, incoming);
+          version = 1;
+        } catch {
+          if (!cancel) setNotice("Não consegui abrir o caderno completo. Tente de novo.");
+        }
       }
-    } catch {
-      /* keep the empty notebook */
-    }
-    setHydrated(true);
+      if (cancel) return;
+      setArticles(next);
+      setPack(version);
+      setHydrated(true);
+    })();
+    return () => {
+      cancel = true;
+    };
   }, []);
 
   useEffect(() => {
     if (!hydrated) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ lang, articles, prompt, temperature }));
-    } catch {
-      setNotice("O navegador recusou guardar este caderno. O texto segue só nesta sessão.");
-    }
-  }, [hydrated, lang, articles, prompt, temperature]);
+    const payload = { lang, articles, prompt, temperature, pack };
+    void (async () => {
+      const saved = await writeNotebook(payload);
+      try {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify(saved ? { lang, prompt, temperature, pack } : payload),
+        );
+      } catch {
+        if (!saved) setNotice("O navegador recusou guardar este caderno. O texto segue só nesta sessão.");
+      }
+    })();
+  }, [hydrated, lang, articles, prompt, temperature, pack]);
 
   useEffect(() => () => workerRef.current?.terminate(), []);
 
@@ -310,8 +417,8 @@ type WorkerMsg =
       setGroups(result.groups);
       setOpenSubject(result.groups[0]?.category || result.groups[0]?.subject || null);
       setShown(30);
-    } catch {
-      setNotice("A busca falhou. Tente de novo.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "A busca falhou. Tente de novo.");
     } finally {
       setSearching(false);
     }
@@ -389,15 +496,46 @@ type WorkerMsg =
   }
 
   async function fillGroup(group: WikiGroup) {
-    const articles = group.loaded ? group.articles : await openGroup(group);
-    if (!articles || articles.length === 0) return;
+    const list = group.loaded ? group.articles : await openGroup(group);
+    if (!list || list.length === 0) {
+      setNotice("Esse ramo não tem artigos para o caderno.");
+      return;
+    }
     setSeeding(true);
     setNotice(null);
-    for (const article of articles) {
-      const outcome = await addTitle(article.title, lang);
-      if (outcome === "fail") break;
+    const pending = list
+      .filter(
+        (hit) =>
+          !articles.some(
+            (row) => row.lang === lang && (row.pageid === hit.pageid || row.title === hit.title),
+          ),
+      )
+      .slice(0, 24);
+    try {
+      for (let index = 0; index < pending.length; index += 12) {
+        const chunk = pending.slice(index, index + 12);
+        const result = await fetchArticles({ data: { titles: chunk.map((hit) => hit.title), lang } });
+        if (!result.ok) {
+          setNotice(result.error);
+          break;
+        }
+        setArticles((prev) => {
+          const seen = new Set(prev.map((row) => `${row.lang}:${row.pageid}`));
+          const next = [...prev];
+          for (const article of result.articles) {
+            const key = `${article.lang}:${article.pageid}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            next.push(article);
+          }
+          return next;
+        });
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Não consegui encher o caderno.");
+    } finally {
+      setSeeding(false);
     }
-    setSeeding(false);
   }
 
   function train() {
@@ -491,6 +629,14 @@ type WorkerMsg =
         <p className="text-xs font-medium tracking-widest text-muted uppercase">Laboratório</p>
         <h1 className="mt-2 font-display text-5xl leading-none tracking-tight">Folio</h1>
         <p className="mt-3 text-sm text-muted">Abrindo o caderno…</p>
+        <a
+          href="/baixar/Folio-Programa.dmg"
+          download="Folio-Programa.dmg"
+          onClick={downloadProgram}
+          className="mt-6 inline-flex h-11 items-center rounded-md bg-accent px-4 text-sm font-medium text-accent-fg"
+        >
+          Baixar o programa
+        </a>
       </main>
     );
   }
@@ -513,8 +659,16 @@ type WorkerMsg =
         <div className="flex flex-col items-start gap-3 md:items-end">
           <UserButton />
           <p className="max-w-sm text-sm leading-relaxed text-pretty text-muted">
-            Um modelo pequeno, treinado só com os artigos que você põe no caderno.
+            Um modelo pequeno, treinado só com os artigos do caderno. O programa para Mac leva este texto junto.
           </p>
+          <a
+            href="/baixar/Folio-Programa.dmg"
+            download="Folio-Programa.dmg"
+            onClick={downloadProgram}
+            className="inline-flex h-11 items-center rounded-md bg-accent px-4 text-sm font-medium text-accent-fg"
+          >
+            Baixar o programa
+          </a>
         </div>
       </header>
 
@@ -574,7 +728,7 @@ type WorkerMsg =
           {groups.length > 0 && (
             <div className="mt-3 flex flex-col gap-2">
               <p className="px-1 text-sm text-muted">
-                Cada ramo é um assunto. A lista traz os artigos da Wikipédia nele, até mil. O texto entra inteiro no caderno.
+                Cada ramo é um assunto. A lista traz os artigos da Wikipédia nele. O texto entra inteiro no caderno.
               </p>
               {groups.map((group) => {
                 const key = group.category || group.subject;
@@ -586,8 +740,9 @@ type WorkerMsg =
                       <div className="min-w-0">
                         <h3 className="text-sm font-medium">{group.subject}</h3>
                         <p className="mt-1 text-sm text-muted tabular-nums">
-                          {formatNum(group.pages)} {group.pages === 1 ? "artigo" : "artigos"}
-                          {group.more ? " · há mais na Wikipédia" : ""}
+                          {group.loaded
+                            ? `${formatNum(group.pages)} ${group.pages === 1 ? "artigo" : "artigos"}${group.more ? " · há mais na Wikipédia" : ""}`
+                            : "Abra para ver os artigos deste ramo"}
                         </p>
                       </div>
                       <div className="flex flex-wrap gap-2">
@@ -604,7 +759,7 @@ type WorkerMsg =
                           onClick={() => void fillGroup(group)}
                           className="inline-flex h-11 items-center rounded-md border border-line bg-surface-2 px-3 text-sm font-medium disabled:opacity-50"
                         >
-                          Encher o caderno
+                          {seeding ? "Enchendo…" : "Encher o caderno"}
                         </button>
                       </div>
                     </div>
@@ -612,7 +767,9 @@ type WorkerMsg =
                       <div className="border-t border-line">
                         <ul className="max-h-72 overflow-auto">
                           {rows.map((hit) => {
-                            const owned = articles.some((row) => row.lang === lang && row.pageid === hit.pageid);
+                            const owned = articles.some(
+                              (row) => row.lang === lang && (row.pageid === hit.pageid || row.title === hit.title),
+                            );
                             return (
                               <li key={hit.pageid} className="flex items-center gap-3 border-b border-line px-3 py-2 last:border-b-0">
                                 <p className="min-w-0 flex-1 truncate text-sm">{hit.title}</p>
@@ -665,7 +822,7 @@ type WorkerMsg =
             <ul className="max-h-80 overflow-auto rounded-md border border-line">
               {articles.map((article) => (
                 <li
-                  key={`${article.lang}-${article.pageid}`}
+                  key={`${article.lang}-${article.pageid}-${article.title}`}
                   className="flex items-center gap-3 border-b border-line px-3 py-2 last:border-b-0"
                 >
                   <div className="min-w-0 flex-1">

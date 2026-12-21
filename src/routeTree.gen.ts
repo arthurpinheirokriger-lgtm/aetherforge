@@ -10,13 +10,28 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as SplatRouteImport } from './routes/$'
+import { Route as FolioRouteImport } from './routes/folio'
 import { Route as ForjaRouteImport } from './routes/forja'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as ApiAetherRouteImport } from './routes/api/aether'
+import { Route as ApiConexaoRouteImport } from './routes/api/conexao'
+import { Route as ApiModeloRouteImport } from './routes/api/modelo'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SplatRoute = SplatRouteImport.update({
+  id: '/$',
+  path: '/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FolioRoute = FolioRouteImport.update({
+  id: '/folio',
+  path: '/folio',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ForjaRoute = ForjaRouteImport.update({
@@ -29,6 +44,21 @@ const LoginRoute = LoginRouteImport.update({
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAetherRoute = ApiAetherRouteImport.update({
+  id: '/api/aether',
+  path: '/api/aether',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiConexaoRoute = ApiConexaoRouteImport.update({
+  id: '/api/conexao',
+  path: '/api/conexao',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiModeloRoute = ApiModeloRouteImport.update({
+  id: '/api/modelo',
+  path: '/api/modelo',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
@@ -37,35 +67,83 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/$': typeof SplatRoute
+  '/folio': typeof FolioRoute
   '/forja': typeof ForjaRoute
   '/login': typeof LoginRoute
+  '/api/aether': typeof ApiAetherRoute
+  '/api/conexao': typeof ApiConexaoRoute
+  '/api/modelo': typeof ApiModeloRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/$': typeof SplatRoute
+  '/folio': typeof FolioRoute
   '/forja': typeof ForjaRoute
   '/login': typeof LoginRoute
+  '/api/aether': typeof ApiAetherRoute
+  '/api/conexao': typeof ApiConexaoRoute
+  '/api/modelo': typeof ApiModeloRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/$': typeof SplatRoute
+  '/folio': typeof FolioRoute
   '/forja': typeof ForjaRoute
   '/login': typeof LoginRoute
+  '/api/aether': typeof ApiAetherRoute
+  '/api/conexao': typeof ApiConexaoRoute
+  '/api/modelo': typeof ApiModeloRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/forja' | '/login' | '/api/auth/$'
+  fullPaths:
+    | '/'
+    | '/$'
+    | '/folio'
+    | '/forja'
+    | '/login'
+    | '/api/aether'
+    | '/api/conexao'
+    | '/api/modelo'
+    | '/api/auth/$'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/forja' | '/login' | '/api/auth/$'
-  id: '__root__' | '/' | '/forja' | '/login' | '/api/auth/$'
+  to:
+    | '/'
+    | '/$'
+    | '/folio'
+    | '/forja'
+    | '/login'
+    | '/api/aether'
+    | '/api/conexao'
+    | '/api/modelo'
+    | '/api/auth/$'
+  id:
+    | '__root__'
+    | '/'
+    | '/$'
+    | '/folio'
+    | '/forja'
+    | '/login'
+    | '/api/aether'
+    | '/api/conexao'
+    | '/api/modelo'
+    | '/api/auth/$'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  SplatRoute: typeof SplatRoute
+  FolioRoute: typeof FolioRoute
   ForjaRoute: typeof ForjaRoute
   LoginRoute: typeof LoginRoute
+  ApiAetherRoute: typeof ApiAetherRoute
+  ApiConexaoRoute: typeof ApiConexaoRoute
+  ApiModeloRoute: typeof ApiModeloRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
 }
 
@@ -76,6 +154,20 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/$': {
+      id: '/$'
+      path: '/$'
+      fullPath: '/$'
+      preLoaderRoute: typeof SplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/folio': {
+      id: '/folio'
+      path: '/folio'
+      fullPath: '/folio'
+      preLoaderRoute: typeof FolioRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/forja': {
@@ -92,6 +184,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/aether': {
+      id: '/api/aether'
+      path: '/api/aether'
+      fullPath: '/api/aether'
+      preLoaderRoute: typeof ApiAetherRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/conexao': {
+      id: '/api/conexao'
+      path: '/api/conexao'
+      fullPath: '/api/conexao'
+      preLoaderRoute: typeof ApiConexaoRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/modelo': {
+      id: '/api/modelo'
+      path: '/api/modelo'
+      fullPath: '/api/modelo'
+      preLoaderRoute: typeof ApiModeloRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
@@ -104,8 +217,13 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  SplatRoute: SplatRoute,
+  FolioRoute: FolioRoute,
   ForjaRoute: ForjaRoute,
   LoginRoute: LoginRoute,
+  ApiAetherRoute: ApiAetherRoute,
+  ApiConexaoRoute: ApiConexaoRoute,
+  ApiModeloRoute: ApiModeloRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
 }
 export const routeTree = rootRouteImport

@@ -1,4 +1,4 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { FolioApp } from "@/components/folio-app";
+import { AetherApp } from "@/components/aether-app";
 
-export const Route = createFileRoute("/")({ component: FolioApp });
+export const Route = createFileRoute("/")({ component: AetherApp });

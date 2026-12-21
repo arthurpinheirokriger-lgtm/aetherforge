@@ -1,10 +1,9 @@
 import type { LocationRewrite } from "@tanstack/react-router";
 
 /**
- * Path-based preview hosts serve the dev server under `/{port_id}/` and strip
- * that prefix before forwarding, so SSR sees `/` while the browser URL keeps the
- * prefix. TanStack Start resets `basepath` on hydration, so a `rewrite` keeps
- * client routing and generated links aligned with the public URL.
+ * Path-based previews keep `/{port_id}` in the browser URL. The router must
+ * strip it before matching, or the page is Not Found. Some hosts also leave
+ * that prefix on the request the server sees.
  */
 const PATH_BASED_PREVIEW_HOSTS = new Set([
   "preview.grok.genai.mil",
@@ -14,9 +13,13 @@ const PATH_BASED_PREVIEW_HOSTS = new Set([
 
 const PORT_ID_PREFIX = /^\/hds-[a-z0-9]+-\d+-[a-z0-9]+(?=\/|$)/i;
 
+export function portIdPrefix(pathname: string): string | undefined {
+  return PORT_ID_PREFIX.exec(pathname)?.[0];
+}
+
 export function previewPathPrefix(hostname: string, pathname: string): string | undefined {
   if (!PATH_BASED_PREVIEW_HOSTS.has(hostname.toLowerCase())) return undefined;
-  return PORT_ID_PREFIX.exec(pathname)?.[0];
+  return portIdPrefix(pathname);
 }
 
 export function prefixRewrite(prefix: string): LocationRewrite {
@@ -24,10 +27,11 @@ export function prefixRewrite(prefix: string): LocationRewrite {
     input: ({ url }) => {
       if (url.pathname === prefix) url.pathname = "/";
       else if (url.pathname.startsWith(`${prefix}/`))
-        url.pathname = url.pathname.slice(prefix.length);
+        url.pathname = url.pathname.slice(prefix.length) || "/";
       return url;
     },
     output: ({ url }) => {
+      if (url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)) return url;
       url.pathname = `${prefix}${url.pathname}`;
       return url;
     },
@@ -36,6 +40,6 @@ export function prefixRewrite(prefix: string): LocationRewrite {
 
 export function previewPathRewrite(): LocationRewrite | undefined {
   if (typeof window === "undefined") return undefined;
-  const prefix = previewPathPrefix(window.location.hostname, window.location.pathname);
+  const prefix = portIdPrefix(window.location.pathname);
   return prefix ? prefixRewrite(prefix) : undefined;
 }

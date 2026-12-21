@@ -21,3 +21,9 @@ export type VersionRow = {
   total: number;
   steps: number;
 };
+
+export type ModelFile = {
+  name: string;
+  bytes: number;
+  url: string;
+};

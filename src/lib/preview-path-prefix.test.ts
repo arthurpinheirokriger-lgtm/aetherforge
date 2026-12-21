@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { prefixRewrite, previewPathPrefix } from "./preview-path-prefix.ts";
+import { portIdPrefix, prefixRewrite, previewPathPrefix, previewPathRewrite } from "./preview-path-prefix.ts";
 
 const PORT = "/hds-up68yqz8egcm-6014-7b575";
 
@@ -34,5 +34,17 @@ describe("prefixRewrite", () => {
   it("adds the prefix on output", () => {
     assert.equal(run(rewrite.output, "/a?b=1"), `https://preview.grokgsac.com${PORT}/a?b=1`);
     assert.equal(run(rewrite.output, "/"), `https://preview.grokgsac.com${PORT}/`);
+  });
+});
+
+describe("previewPathRewrite", () => {
+  it("strips a port id on any host once the browser has one", () => {
+    assert.equal(portIdPrefix(`${PORT}/forja`), PORT);
+    assert.equal(portIdPrefix("/forja"), undefined);
+    assert.equal(previewPathRewrite(), undefined);
+    const rewrite = prefixRewrite(PORT);
+    const run = (href: string) => String(rewrite.input?.({ url: new URL(href, "https://example.test") }));
+    assert.equal(run(`${PORT}/forja`), "https://example.test/forja");
+    assert.equal(run(`${PORT}/`), "https://example.test/");
   });
 });

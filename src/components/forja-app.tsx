@@ -1,14 +1,38 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { SignInGate, UserButton } from "@/lib/auth/gates";
-import { connectMachine, listDesk, publishVersion, searchForgeModels } from "@/lib/forge/server";
-import type { ForgeModel, MachineRow, VersionRow } from "@/lib/forge/types";
+import { connectMachine, listDesk, listModelDownloads, publishVersion, searchForgeModels } from "@/lib/forge/server";
+import { programStatus, startProgram, type ProgramState } from "@/lib/forge/program";
+import type { ForgeModel, MachineRow, ModelFile, VersionRow } from "@/lib/forge/types";
 import { saveAdvance } from "@/lib/advances";
+import { portIdPrefix } from "@/lib/preview-path-prefix";
 
 type Quote = { cloud: number; fee: number; saved: number };
 
+const PROGRAM_TEXT =
+  "Uma linguagem de modelo prevê o próximo caractere a partir dos anteriores. O programa treina esses pesos na máquina, não na aba. A marca guarda o arquivo quando a perda cai.";
+
+function downloadProgram(event: MouseEvent<HTMLAnchorElement>) {
+  const prefix = portIdPrefix(window.location.pathname);
+  if (!prefix) return;
+  event.preventDefault();
+  const link = document.createElement("a");
+  link.href = `${prefix}/baixar/Folio-Programa.dmg`;
+  link.download = "Folio-Programa.dmg";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
 function money(value: number) {
   return value.toLocaleString("pt-BR", { style: "currency", currency: "USD" });
+}
+
+function fileSize(bytes: number) {
+  if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
+  if (bytes >= 1_000_000) return `${Math.round(bytes / 1_000_000)} MB`;
+  if (bytes >= 1_000) return `${Math.round(bytes / 1_000)} KB`;
+  return `${bytes} B`;
 }
 
 function sizeLabel(params: number | null) {
@@ -46,9 +70,13 @@ function Desk() {
   const [machines, setMachines] = useState<MachineRow[]>([]);
   const [versions, setVersions] = useState<VersionRow[]>([]);
   const [quote, setQuote] = useState<Quote>({ cloud: 0, fee: 0, saved: 0 });
+  const [files, setFiles] = useState<ModelFile[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [searching, setSearching] = useState(false);
+  const [corpus, setCorpus] = useState(PROGRAM_TEXT);
+  const [program, setProgram] = useState<ProgramState | null>(null);
+  const [programBusy, setProgramBusy] = useState(false);
 
   async function refresh() {
     const desk = await listDesk();
@@ -61,6 +89,65 @@ function Desk() {
     void refresh().catch(() => setNotice("Não abri a mesa."));
     void runSearch("smollm");
   }, []);
+
+  useEffect(() => {
+    let live = true;
+    const tick = () => {
+      void programStatus()
+        .then((next) => {
+          if (live) setProgram(next);
+        })
+        .catch(() => undefined);
+    };
+    tick();
+    if (program?.state !== "running" && !programBusy) {
+      return () => {
+        live = false;
+      };
+    }
+    const id = window.setInterval(tick, 800);
+    return () => {
+      live = false;
+      window.clearInterval(id);
+    };
+  }, [program?.state, programBusy]);
+
+  useEffect(() => {
+    if (!picked) {
+      setFiles([]);
+      return;
+    }
+    let live = true;
+    void listModelDownloads({ data: { id: picked.id } })
+      .then((result) => {
+        if (!live) return;
+        if (!result.ok) {
+          setFiles([]);
+          setNotice(result.error);
+          return;
+        }
+        setFiles(result.files);
+      })
+      .catch(() => {
+        if (live) setFiles([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [picked]);
+
+  async function runProgram() {
+    setProgramBusy(true);
+    setNotice(null);
+    try {
+      const result = await startProgram({ data: { text: corpus, steps: 40 } });
+      if (!result.ok) setNotice(result.error);
+    } catch {
+      setNotice("O programa não arrancou.");
+    } finally {
+      setProgramBusy(false);
+    }
+  }
 
   async function runSearch(q: string) {
     setSearching(true);
@@ -185,6 +272,55 @@ function Desk() {
 
       <main className="mx-auto grid max-w-6xl gap-4 px-4 pb-16 md:grid-cols-2 md:px-6 [&>section]:min-w-0">
         <section className="rounded-xl border border-line bg-surface p-3 md:col-span-2">
+          <h2 className="px-1 font-display text-2xl leading-none">Programa</h2>
+          <p className="mt-2 px-1 text-sm text-pretty text-muted">
+            O treino não corre mais na aba. O programa usa a memória da máquina, com milhões de parâmetros, e grava um
+            arquivo que a marca pode guardar.
+          </p>
+          <label className="mt-3 block px-1 text-xs text-muted" htmlFor="corpus">
+            Texto do treino
+          </label>
+          <textarea
+            id="corpus"
+            value={corpus}
+            onChange={(event) => setCorpus(event.target.value)}
+            rows={4}
+            className="mt-1 w-full rounded-md border border-line bg-bg px-3 py-2 text-sm"
+          />
+          <div className="mt-3 flex flex-wrap items-center gap-3 px-1">
+            <button
+              type="button"
+              onClick={() => void runProgram()}
+              disabled={programBusy || program?.state === "running"}
+              className="h-11 rounded-md bg-accent px-4 text-sm font-medium text-accent-fg disabled:opacity-50"
+            >
+              {program?.state === "running" ? "Treinando" : "Treinar no programa"}
+            </button>
+            {program && program.state !== "idle" && (
+              <p className="text-sm text-muted">
+                {program.step} de {program.steps} passos
+                {program.params > 0 ? ` · ${(program.params / 1_000_000).toFixed(1)} milhões` : ""}
+                {program.first !== null && program.loss !== null ? ` · perda ${program.first} → ${program.loss}` : ""}
+              </p>
+            )}
+          </div>
+          {program?.state === "done" && (
+            <a href="/api/modelo" className="mt-3 inline-flex h-11 items-center rounded-md border border-line px-4 text-sm font-medium">
+              Baixar o modelo treinado
+            </a>
+          )}
+          <a
+            href="/baixar/Folio-Programa.dmg"
+            download="Folio-Programa.dmg"
+            onClick={downloadProgram}
+            className="mt-3 inline-flex h-11 items-center rounded-md border border-line px-4 text-sm font-medium"
+          >
+            Baixar o programa (.dmg)
+          </a>
+          {program?.state === "error" && program.error && <p className="mt-3 px-1 text-sm text-danger">{program.error}</p>}
+        </section>
+
+        <section className="rounded-xl border border-line bg-surface p-3 md:col-span-2">
           <form
             className="flex flex-col gap-2 sm:flex-row"
             onSubmit={(event) => {
@@ -256,6 +392,38 @@ function Desk() {
             </p>
           )}
           {notice && <p className="mt-3 px-1 text-sm text-danger">{notice}</p>}
+        </section>
+
+        <section className="rounded-xl border border-line bg-surface p-3 md:col-span-2">
+          <h2 className="px-1 font-display text-2xl leading-none">Baixar o modelo</h2>
+          <p className="mt-2 px-1 text-sm text-pretty text-muted">
+            Os arquivos vêm do Hugging Face, do jeito que estão hoje. O maior, os pesos, passa de 200 MB num modelo de
+            135 milhões. O navegador baixa direto de lá.
+          </p>
+          {files.length === 0 ? (
+            <p className="mt-3 px-1 text-sm text-muted">Escolha um modelo para ver os arquivos.</p>
+          ) : (
+            <ul className="mt-3 flex flex-col gap-2">
+              {files.map((file) => (
+                <li key={file.name} className="flex items-center justify-between gap-3 rounded-md border border-line px-3 py-2">
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm">{file.name}</span>
+                    <span className="text-xs text-muted">{fileSize(file.bytes)}</span>
+                  </span>
+                  <a
+                    href={file.url}
+                    className="shrink-0 rounded-md bg-accent px-3 py-2 text-sm font-medium text-accent-fg"
+                  >
+                    Baixar
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-4 px-1 text-sm text-pretty text-muted">
+            Os 135 milhões do modelo aberto não cabem no treino desta máquina. O programa treina o modelo que cabe, de
+            verdade, e o botão acima entrega o arquivo. Os pesos originais continuam disponíveis em Baixar, sem mudança.
+          </p>
         </section>
 
         <section className="rounded-xl border border-line bg-surface p-3">

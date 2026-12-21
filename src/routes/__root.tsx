@@ -8,10 +8,10 @@ export const Route = createRootRoute({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Folio" },
+      { title: "AetherForge" },
       {
         name: "description",
-        content: "Treine um modelo de linguagem pequeno com artigos da Wikipédia.",
+        content: "Painel para evoluir um núcleo pequeno: a versão nova só entra se o exame sobe.",
       },
       { name: "theme-color", content: "#10110f" },
     ],

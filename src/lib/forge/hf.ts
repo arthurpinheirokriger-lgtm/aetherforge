@@ -19,6 +19,30 @@ export function licenseOf(tags: string[] | undefined): string {
   return tag ? tag.slice("license:".length) : "não informada";
 }
 
+export type WeightFile = { name: string; bytes: number };
+
+const FILE_OK = /\.(safetensors|bin|gguf|json|txt|md)$/i;
+
+export async function listModelFiles(id: string): Promise<WeightFile[]> {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(id)) throw new Error("Modelo inválido.");
+  const response = await fetch(`https://huggingface.co/api/models/${id}/tree/main`, {
+    headers: { "User-Agent": UA, Accept: "application/json" },
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!response.ok) throw new Error(`O Hugging Face não listou os arquivos (${response.status}).`);
+  const rows = (await response.json()) as Array<{ type?: string; path?: string; size?: number }>;
+  return rows
+    .filter((row) => row.type === "file" && row.path && FILE_OK.test(row.path) && !row.path.includes(".."))
+    .map((row) => ({ name: row.path as string, bytes: row.size ?? 0 }))
+    .sort((a, b) => b.bytes - a.bytes)
+    .slice(0, 8);
+}
+
+export function weightUrl(id: string, name: string): string {
+  const file = name.split("/").map(encodeURIComponent).join("/");
+  return `https://huggingface.co/${id}/resolve/main/${file}?download=1`;
+}
+
 export function paramsOf(info: Info): number | null {
   const total = info.safetensors?.total;
   return typeof total === "number" && total > 0 ? total : null;

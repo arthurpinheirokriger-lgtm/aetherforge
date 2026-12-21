@@ -1,0 +1,15 @@
+services:
+  painel:
+    image: node:22
+    working_dir: /app
+    volumes:
+      - .:/app
+    ports:
+      - "8080:8080"
+    command: npm run dev -- --host 0.0.0.0 --port 8080
+  nucleo:
+    image: python:3.12
+    working_dir: /app
+    volumes:
+      - .:/app
+    command: python aether/loop.py

@@ -2,8 +2,8 @@ import { createServerFn } from "@tanstack/react-start";
 import { getSql } from "@/lib/db";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { deskQuote } from "@/lib/forge/economy";
-import { searchModels } from "@/lib/forge/hf";
-import type { ForgeModel, MachineRow, VersionRow } from "@/lib/forge/types";
+import { listModelFiles, searchModels, weightUrl } from "@/lib/forge/hf";
+import type { ForgeModel, MachineRow, ModelFile, VersionRow } from "@/lib/forge/types";
 
 export const searchForgeModels = createServerFn({ method: "GET" })
   .validator((data: { q?: string }) => data)
@@ -57,6 +57,22 @@ export const connectMachine = createServerFn({ method: "POST" })
       values (${id}, ${context.userId}, ${name}, ${stepsPerSec})
     `;
     return { ok: true as const, id };
+  });
+
+export const listModelDownloads = createServerFn({ method: "GET" })
+  .validator((data: { id?: string }) => data)
+  .middleware([authMiddleware])
+  .handler(async ({ data }): Promise<{ ok: true; files: ModelFile[] } | { ok: false; error: string }> => {
+    const id = String(data?.id ?? "").trim();
+    try {
+      const files = await listModelFiles(id);
+      return {
+        ok: true,
+        files: files.map((file) => ({ ...file, url: weightUrl(id, file.name) })),
+      };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Não listei os arquivos." };
+    }
   });
 
 export const publishVersion = createServerFn({ method: "POST" })

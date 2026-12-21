@@ -20,10 +20,17 @@ export function AppErrorComponent({ error }: ErrorComponentProps) {
       <span className="text-red-500" aria-hidden="true">
         <TriangleAlert className="size-10" strokeWidth={2} />
       </span>
-      <h1 className="text-lg font-semibold">Something went wrong</h1>
+      <h1 className="text-lg font-semibold">A tela parou</h1>
       <p className="max-w-md text-sm break-words text-zinc-500 dark:text-zinc-400">
         {errorMessage(error)}
       </p>
+      <button
+        type="button"
+        onClick={() => window.location.reload()}
+        className="mt-2 h-11 rounded-md bg-zinc-900 px-4 text-sm font-medium text-zinc-50 dark:bg-zinc-50 dark:text-zinc-900"
+      >
+        Recarregar
+      </button>
     </main>
   );
 }

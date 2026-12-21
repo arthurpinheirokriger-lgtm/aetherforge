@@ -21,6 +21,30 @@ function hasGlobbedMigrations(root: string): boolean {
   }
 }
 
+function previewPrefixPlugin(): Plugin {
+  return {
+    name: "app-builder:preview-prefix",
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        const raw = req.url ?? "";
+        const q = raw.indexOf("?");
+        const path = q === -1 ? raw : raw.slice(0, q);
+        const query = q === -1 ? "" : raw.slice(q);
+        const prefix = path.match(/^\/hds-[a-z0-9]+-\d+-[a-z0-9]+(?=\/|$)/i)?.[0];
+        if (!prefix) {
+          next();
+          return;
+        }
+        const rest = path.slice(prefix.length);
+        const nextUrl = `${rest.startsWith("/") ? rest : "/"}${query}`;
+        req.url = nextUrl;
+        (req as { originalUrl?: string }).originalUrl = nextUrl;
+        next();
+      });
+    },
+  };
+}
+
 /**
  * Finish PGLite bootstrap during dev-server setup (before traffic). Vite awaits
  * async `configureServer` hooks. Production: `src/lib/db` kicks `ensureDbReady`
@@ -158,6 +182,7 @@ export default defineConfig(({ command, isPreview }) => ({
   },
   resolve: { tsconfigPaths: true },
   plugins: [
+    previewPrefixPlugin(),
     pgliteBootstrapPlugin(),
     // Before tanstackStart so /auth/popup never falls through to the SPA.
     authPopupPlugin(),
