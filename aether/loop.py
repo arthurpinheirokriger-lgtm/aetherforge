@@ -20,14 +20,14 @@ LINES = [
 ]
 
 LESSONS = [
-    ("soma", re.compile(r"^Soma de (\d+) e (\d+)\?$"), lambda a, b: str(int(a) + int(b))),
-    ("subtracao", re.compile(r"^Diferença de (\d+) e (\d+)\?$"), lambda a, b: str(int(a) - int(b))),
-    ("paridade", re.compile(r"^Paridade de (\d+)\?$"), lambda n: "par" if int(n) % 2 == 0 else "ímpar"),
-    ("leitura", re.compile(r"^Última palavra: (.+)$"), lambda text: text.split()[-1]),
-    ("codigo", re.compile(r"^Saída de add\((\d+), (\d+)\)\?$"), lambda a, b: str(int(a) + int(b))),
-    ("inversao", re.compile(r"^Inverta: ([a-z]+)\.$"), lambda word: word[::-1]),
-    ("audio", re.compile(r'^Ouviu: "([a-z]+)"\?$'), lambda word: word),
-    ("visao", re.compile(r"^Viu: (\d+) círculos\?$"), lambda n: str(int(n))),
+    ("soma", re.compile(r"^Soma de (\d+) e (\d+)\?$"), lambda a, b: f"A soma de {int(a)} e {int(b)} é {int(a) + int(b)}."),
+    ("subtracao", re.compile(r"^Diferença de (\d+) e (\d+)\?$"), lambda a, b: f"A diferença de {int(a)} e {int(b)} é {int(a) - int(b)}."),
+    ("paridade", re.compile(r"^Paridade de (\d+)\?$"), lambda n: f"{int(n)} é {'par' if int(n) % 2 == 0 else 'ímpar'}."),
+    ("leitura", re.compile(r"^Última palavra: (.+)$"), lambda text: f"A última palavra é {text.split()[-1]}."),
+    ("codigo", re.compile(r"^Saída de add\((\d+), (\d+)\)\?$"), lambda a, b: f"A função add soma {int(a) + int(b)}."),
+    ("inversao", re.compile(r"^Inverta: ([a-z]+)\.$"), lambda word: f"{word} ao contrário é {word[::-1]}."),
+    ("audio", re.compile(r'^Ouviu: "([a-z]+)"\?$'), lambda word: f"A palavra ouvida é {word}."),
+    ("visao", re.compile(r"^Viu: (\d+) círculos\?$"), lambda n: "A figura mostra 1 círculo." if int(n) == 1 else f"A figura mostra {int(n)} círculos."),
 ]
 
 

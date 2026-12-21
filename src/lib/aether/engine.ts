@@ -30,14 +30,14 @@ export type Grade = {
 export const SKILL_ORDER: Skill[] = ["soma", "subtracao", "paridade", "leitura", "codigo", "inversao", "audio", "visao"];
 
 export const SKILL_LESSON: Record<Skill, string> = {
-  soma: "Soma de A e B: responda A+B.",
-  subtracao: "Diferença de A e B: responda A−B.",
-  paridade: "Paridade: responda par ou ímpar.",
-  leitura: "Última palavra: responda a última palavra da frase.",
-  codigo: "add(A, B): responda a soma, como a função faria.",
-  inversao: "Inverta: responda a palavra de trás para frente.",
-  audio: "Áudio: responda só a palavra ouvida.",
-  visao: "Visão: responda quantos círculos a figura mostra.",
+  soma: "Soma: escreva a frase com o total.",
+  subtracao: "Diferença: escreva a frase com o que resta.",
+  paridade: "Paridade: escreva se o número é par ou ímpar.",
+  leitura: "Leitura: escreva a frase com a última palavra.",
+  codigo: "Código: escreva a frase com a soma da função.",
+  inversao: "Inversão: escreva a palavra de trás para frente.",
+  audio: "Áudio: escreva a frase com a palavra ouvida.",
+  visao: "Visão: escreva a frase com a quantidade de círculos.",
 };
 
 export const SKILL_MODALITY: Record<Skill, Modality> = {
@@ -64,7 +64,7 @@ const LINES = [
 ];
 
 export function policyPrompt(skills: readonly Skill[]): string {
-  const lines = ["Responda só com o resultado."];
+  const lines = ["Explique a resposta numa frase correta."];
   for (const skill of SKILL_ORDER) {
     if (skills.includes(skill)) lines.push(SKILL_LESSON[skill]);
   }
@@ -79,24 +79,43 @@ export function apply(skills: readonly Skill[] | null | undefined, prompt: strin
   if (typeof prompt !== "string") return "não sei";
   const known = new Set(skills ?? []);
   const sum = prompt.match(/^Soma de (\d+) e (\d+)\?$/);
-  if (sum && known.has("soma")) return String(Number(sum[1]) + Number(sum[2]));
+  if (sum && known.has("soma")) {
+    const a = Number(sum[1]);
+    const b = Number(sum[2]);
+    return `A soma de ${a} e ${b} é ${a + b}.`;
+  }
   const sub = prompt.match(/^Diferença de (\d+) e (\d+)\?$/);
-  if (sub && known.has("subtracao")) return String(Number(sub[1]) - Number(sub[2]));
+  if (sub && known.has("subtracao")) {
+    const a = Number(sub[1]);
+    const b = Number(sub[2]);
+    return `A diferença de ${a} e ${b} é ${a - b}.`;
+  }
   const par = prompt.match(/^Paridade de (\d+)\?$/);
-  if (par && known.has("paridade")) return Number(par[1]) % 2 === 0 ? "par" : "ímpar";
+  if (par && known.has("paridade")) {
+    const n = Number(par[1]);
+    return `${n} é ${n % 2 === 0 ? "par" : "ímpar"}.`;
+  }
   const read = prompt.match(/^Última palavra: (.+)$/);
   if (read && known.has("leitura")) {
     const parts = read[1].trim().split(/\s+/);
-    return parts[parts.length - 1] ?? "não sei";
+    const word = parts[parts.length - 1];
+    return word ? `A última palavra é ${word}.` : "não sei";
   }
   const code = prompt.match(/^Saída de add\((\d+), (\d+)\)\?$/);
-  if (code && known.has("codigo")) return String(Number(code[1]) + Number(code[2]));
+  if (code && known.has("codigo")) {
+    const a = Number(code[1]);
+    const b = Number(code[2]);
+    return `A função add soma ${a + b}.`;
+  }
   const rev = prompt.match(/^Inverta: ([a-z]+)\.$/);
-  if (rev && known.has("inversao")) return [...rev[1]].reverse().join("");
+  if (rev && known.has("inversao")) return `${rev[1]} ao contrário é ${[...rev[1]].reverse().join("")}.`;
   const heard = prompt.match(/^Ouviu: "([a-z]+)"\?$/);
-  if (heard && known.has("audio")) return heard[1];
+  if (heard && known.has("audio")) return `A palavra ouvida é ${heard[1]}.`;
   const seen = prompt.match(/^Viu: (\d+) círculos\?$/);
-  if (seen && known.has("visao")) return seen[1];
+  if (seen && known.has("visao")) {
+    const n = Number(seen[1]);
+    return n === 1 ? "A figura mostra 1 círculo." : `A figura mostra ${n} círculos.`;
+  }
   return "não sei";
 }
 

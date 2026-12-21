@@ -16,9 +16,8 @@ import {
 } from "@/lib/aether/engine";
 import {
   TRAIN_STEPS,
-  curriculum,
   isBundle,
-  trainMore,
+  trainLesson,
   trainerSeed,
   type CheckpointBundle,
   type ExamStamp,
@@ -198,16 +197,9 @@ async function resetStore(gen: number, intent: number): Promise<void> {
   }
 }
 
-function modelReply(model: TinyGpt | null, prompt: string): string | null {
-  if (!model) return null;
-  const seed = `Pergunta: ${prompt}\nResposta: `;
-  try {
-    const text = model.generate(seed, 28, 0.7);
-    const tail = text.slice(seed.length).split("\n")[0]?.replace(/\s+/g, " ").trim() ?? "";
-    return (tail.length > 0 ? tail : "(sem letra)").slice(0, 80);
-  } catch {
-    return null;
-  }
+function spokenAnswer(text: string): string {
+  if (text === "não sei") return "Ainda não aprendi a explicar isso.";
+  return text;
 }
 
 function readLog(value: unknown): LogLine | null {
@@ -568,17 +560,12 @@ export function AetherApp() {
       const step = improve(policy, items);
       const question = step.added[0]?.prompt ?? null;
       const lines: Array<{ who: ChatWho; text: string }> = [];
-      if (question) {
-        lines.push({ who: "pergunta", text: question });
-        lines.push({ who: "exame", text: apply(policy.skills, question) });
-        const spoken = modelReply(modelRef.current, question);
-        if (spoken) lines.push({ who: "modelo", text: spoken });
-        else lines.push({ who: "modelo", text: "Ainda sem peso. A resposta de cima é a regra do exame, não um texto gerado." });
-      }
+      if (question) lines.push({ who: "pergunta", text: question });
       let note = step.note;
       if (step.skill) note = `${step.note} Antigos ${pct(step.retainedAfter)}, novos ${pct(step.novelAfter)}.`;
-      if (step.accepted) {
+      if (step.accepted && question) {
         const nextItems = [...items, ...step.added];
+        const answer = apply(step.policy.skills, question);
         setItems(nextItems);
         setPolicy(step.policy);
         setHalt(null);
@@ -592,7 +579,13 @@ export function AetherApp() {
           },
         ]);
         try {
-          const trained = trainMore(modelRef.current, curriculum(step.policy, nextItems), fileRef.current?.step ?? 0, TRAIN_STEPS);
+          const trained = trainLesson(
+            modelRef.current,
+            step.policy,
+            nextItems,
+            { prompt: question, answer },
+            fileRef.current?.step ?? 0,
+          );
           const bundle: CheckpointBundle = {
             aether: 1,
             exam: {
@@ -615,13 +608,12 @@ export function AetherApp() {
           historyRef.current = bundles;
           setStamps(bundles.map((row) => stampView(row.exam)));
           rememberModel(trained.model, trained.file);
-          note = `${note} Treinador: ${TRAIN_STEPS} passos, perda ${lossLabel(trained.loss)}, passo ${trained.file.step}.`;
-          if (question) {
-            lines.push({ who: "exame", text: `Agora: ${apply(step.policy.skills, question)}` });
-            const after = modelReply(trained.model, question);
-            if (after) lines.push({ who: "modelo", text: `Depois de ${TRAIN_STEPS} passos: ${after}` });
-            lines.push({ who: "nota", text: `Ficou. A nota subiu para ${pct(step.after)}. Perda do peso: ${lossLabel(trained.loss)}.` });
-          }
+          note = `${note} Treinador: ${trained.steps} passos, perda ${lossLabel(trained.loss)}, passo ${trained.file.step}.`;
+          lines.push({ who: "exame", text: answer });
+          lines.push({
+            who: "nota",
+            text: `Ficou. ${answer}`,
+          });
           const gen = saveGen.current;
           const intent = claimIntent();
           void publishBundle(bundle, bundles, gen, intent, (disk, stored) => {
@@ -635,7 +627,8 @@ export function AetherApp() {
           });
         } catch {
           note = `${step.note} O treinador não deu o passo. A versão do exame ficou, sem checkpoint novo.`;
-          lines.push({ who: "nota", text: "A lição entrou no exame, mas o peso não foi gravado." });
+          lines.push({ who: "exame", text: answer });
+          lines.push({ who: "nota", text: "A frase entrou no exame, mas o peso não foi gravado." });
         }
       } else {
         setRunning(false);
@@ -749,15 +742,11 @@ export function AetherApp() {
   function askTyped() {
     const prompt = asked.trim();
     if (!prompt) return;
+    const answer = apply(policy.skills, prompt);
     const lines: Array<{ who: ChatWho; text: string }> = [
       { who: "pergunta", text: prompt },
-      { who: "exame", text: apply(policy.skills, prompt) },
+      { who: "exame", text: spokenAnswer(answer) },
     ];
-    const spoken = modelReply(modelRef.current, prompt);
-    lines.push({
-      who: "modelo",
-      text: spoken ?? "Ainda sem peso. Isso não treina: só mostra o que a versão atual responde.",
-    });
     pushChat(lines);
     setAsked("");
   }
@@ -944,18 +933,18 @@ export function AetherApp() {
               </button>
             </div>
             <p className="mt-2 px-1 text-sm text-muted">
-              Ele pergunta uma falha, responde com a regra atual e, se a nota sobe, guarda a lição. A linha do peso é o modelo pequeno letra por letra. Não é um chat grande.
+              Ele pergunta uma falha e, se a nota sobe, o treino escreve a frase que explica a resposta. Não é um chat grande.
             </p>
             <ul className="mt-3 max-h-[28rem] overflow-auto">
               {chat.length === 0 ? (
-                <li className="px-1 text-sm text-subtle">Aperte Próxima pergunta. A primeira resposta do exame é “não sei”.</li>
+                <li className="px-1 text-sm text-subtle">Aperte Próxima pergunta. A resposta entra como uma frase, não como “não sei”.</li>
               ) : (
                 chat.map((line) => (
                   <li key={line.id} className="border-t border-line px-1 py-3 text-sm">
                     <p className="text-xs tracking-wide text-muted uppercase">
-                      {line.who === "pergunta" ? "Pergunta" : line.who === "exame" ? "Exame" : line.who === "modelo" ? "Peso" : "Prova"}
+                      {line.who === "pergunta" ? "Pergunta" : line.who === "exame" ? "Exame" : line.who === "modelo" ? "Frase" : "Prova"}
                     </p>
-                    <p className={line.who === "modelo" ? "mt-1 font-mono text-muted" : "mt-1"}>{line.text}</p>
+                    <p className={line.who === "nota" ? "mt-1 text-muted" : "mt-1"}>{line.text}</p>
                   </li>
                 ))
               )}

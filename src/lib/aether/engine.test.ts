@@ -3,6 +3,9 @@ import { acceptChange, acceptSplit, apply, emptyPolicy, examBank, grade, improve
 
 const bank = examBank();
 assert.equal(apply(null, null), "não sei");
+assert.equal(apply(["soma"], "Soma de 8 e 5?"), "A soma de 8 e 5 é 13.");
+assert.equal(apply(["visao"], "Viu: 1 círculos?"), "A figura mostra 1 círculo.");
+assert.equal(apply(["leitura"], "Última palavra: luz baixa no cais"), "A última palavra é cais.");
 assert.equal(grade(null, null).score, 0);
 
 const heard = makeItem("audio", 0, true);

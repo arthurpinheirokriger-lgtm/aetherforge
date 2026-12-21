@@ -73,3 +73,60 @@ export function trainMore(
   const file = current.exportFile(stepOffset + steps, loss);
   return { model: current, loss, file };
 }
+
+export function answerCue(prompt: string): string {
+  return `Pergunta: ${prompt}\nResposta: `;
+}
+
+function contextPrefix(cue: string, context: number): string {
+  if (cue.length >= context) return cue.slice(cue.length - context);
+  return `${" ".repeat(context - cue.length)}${cue}`;
+}
+
+/** What the small model writes after the cue, one line, no sampling. */
+export function recite(model: TinyGpt, prompt: string, answer: string): string {
+  const prefix = contextPrefix(answerCue(prompt), model.spec?.context ?? 64);
+  try {
+    const raw = model.generate(prefix, Math.max(answer.length, 8), 0);
+    return raw.slice(prefix.length).split("\n")[0]?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** Practice the explanation for a few passes. The sentence itself comes from the exam. */
+export function teachAnswer(
+  model: TinyGpt,
+  prompt: string,
+  answer: string,
+): { steps: number; loss: number; said: string; ok: boolean } {
+  const prefix = contextPrefix(answerCue(prompt), model.spec.context);
+  const previousLr = model.spec.lr;
+  model.spec.lr = Math.max(previousLr, 0.01);
+  let loss = 0;
+  try {
+    loss = model.drillAnswer(prefix, answer, 2);
+  } finally {
+    model.spec.lr = previousLr;
+  }
+  const said = recite(model, prompt, answer);
+  return { steps: answer.length * 2, loss, said, ok: said === answer };
+}
+
+export function trainLesson(
+  model: TinyGpt | null,
+  policy: Policy,
+  items: readonly ExamItem[],
+  focus: { prompt: string; answer: string } | null,
+  stepOffset = 0,
+): { model: TinyGpt; loss: number; file: ModelFile; said: string | null; ok: boolean; steps: number } {
+  const base = trainMore(model, curriculum(policy, items), stepOffset, TRAIN_STEPS);
+  if (!focus) {
+    return { model: base.model, loss: base.loss, file: base.file, said: null, ok: false, steps: TRAIN_STEPS };
+  }
+  const taught = teachAnswer(base.model, focus.prompt, focus.answer);
+  const steps = TRAIN_STEPS + taught.steps;
+  const loss = taught.steps > 0 ? taught.loss : base.loss;
+  const file = base.model.exportFile(stepOffset + steps, loss);
+  return { model: base.model, loss, file, said: taught.said, ok: taught.ok, steps };
+}

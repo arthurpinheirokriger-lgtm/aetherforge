@@ -509,6 +509,26 @@ export class TinyGpt {
     return this.learn(data, starts);
   }
 
+  /** Learn only the characters of `answer`, which starts right after `prefix`. */
+  drillAnswer(prefix: string, answer: string, rounds: number): number {
+    const packed = prefix + answer;
+    const data = this.encode(packed);
+    const context = this.spec.context;
+    if (prefix.length < context || data.length < context + 1) throw new Error("Corpus menor que o contexto.");
+    let loss = 0;
+    let seen = 0;
+    const turns = Math.max(1, rounds);
+    for (let round = 0; round < turns; round++) {
+      for (let k = 0; k < answer.length; k++) {
+        const start = prefix.length + k - context;
+        if (start < 0) continue;
+        loss += this.learn(data, [start], context - 1);
+        seen += 1;
+      }
+    }
+    return seen === 0 ? 0 : loss / seen;
+  }
+
   /** Extra steps on a missed word. Stops early if the word is now right. Capped. */
   practice(data: Int32Array): { words: number; hits: number; pct: number; fixed: number } {
     const spans = wordSpans(this.text);
@@ -579,14 +599,14 @@ export class TinyGpt {
     return true;
   }
 
-  private learn(data: Int32Array, starts: number[]): number {
+  private learn(data: Int32Array, starts: number[], predictFrom = 0): number {
     const { context } = this.spec;
     for (const p of this.params) p.g.fill(0);
     let loss = 0;
     for (const start of starts) {
       const tokens = data.subarray(start, start + context);
       const targets = data.subarray(start + 1, start + 1 + context);
-      loss += this.forwardBackward(tokens, targets);
+      loss += this.forwardBackward(tokens, targets, predictFrom);
     }
     loss /= starts.length;
     const inv = 1 / starts.length;
@@ -752,15 +772,18 @@ export class TinyGpt {
     }
   }
 
-  private forwardBackward(tokens: ArrayLike<number>, targets: ArrayLike<number>): number {
+  private forwardBackward(tokens: ArrayLike<number>, targets: ArrayLike<number>, predictFrom = 0): number {
     const t = this.spec.context;
     const { dim } = this.spec;
     const V = this.vocab;
+    const from = Math.max(0, Math.min(predictFrom, t - 1));
+    const count = t - from;
     this.forward(tokens, t);
     const logits = this.logits;
     const dLogits = this.dLogits;
+    dLogits.fill(0);
     let loss = 0;
-    for (let n = 0; n < t; n++) {
+    for (let n = from; n < t; n++) {
       const lb = n * V;
       let max = -Infinity;
       for (let v = 0; v < V; v++) if (logits[lb + v] > max) max = logits[lb + v];
@@ -780,7 +803,7 @@ export class TinyGpt {
         dLogits[lb + v] = (p - (v === target ? 1 : 0)) * invT;
       }
     }
-    loss /= t;
+    loss /= count;
 
     const dH = this.dH;
     dH.fill(0);
