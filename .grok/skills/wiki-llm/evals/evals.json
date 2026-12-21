@@ -1,0 +1,20 @@
+{
+  "skill_name": "wiki-llm",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Cria um programa que treina um LLM com artigos da Wikipédia.",
+      "expectations": []
+    },
+    {
+      "id": 2,
+      "prompt": "Build a tiny GPT I can train on Wikipedia pages I pick, in the browser.",
+      "expectations": []
+    },
+    {
+      "id": 3,
+      "prompt": "Add English Wikipedia as well and keep showing the real training loss.",
+      "expectations": []
+    }
+  ]
+}

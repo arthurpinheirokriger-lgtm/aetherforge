@@ -1,0 +1,8 @@
+node_modules
+.tanstack
+.vercel
+screenshots
+artifacts
+.node_modules.lock
+*.log
+.DS_Store
