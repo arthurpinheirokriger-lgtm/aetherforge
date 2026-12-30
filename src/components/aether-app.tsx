@@ -4,12 +4,14 @@ import { Line, LineChart, ResponsiveContainer } from "recharts";
 import { Download, Pause, Play, RotateCcw, Undo2 } from "lucide-react";
 import {
   SKILL_LESSON,
-  SKILL_ORDER,
+  LESSON_ORDER,
+  curriculumDone,
   emptyPolicy,
   examBank,
   grade,
   improve,
   apply,
+  seriousPaper,
   type ExamItem,
   type Policy,
   type Skill,
@@ -17,7 +19,9 @@ import {
 import {
   TRAIN_STEPS,
   isBundle,
-  trainLesson,
+  draftQuestion,
+  recite,
+  trainLessonLive,
   trainerSeed,
   type CheckpointBundle,
   type ExamStamp,
@@ -51,6 +55,8 @@ type LogLine = { id: number; text: string };
 type ChatWho = "pergunta" | "exame" | "modelo" | "nota";
 
 type ChatLine = { id: number; who: ChatWho; text: string };
+
+type ProvaRow = { skill: string; prompt: string; answer: string; said: string; ok: boolean };
 
 type GpuJob = {
   id: string;
@@ -202,6 +208,81 @@ function spokenAnswer(text: string): string {
   return text;
 }
 
+const EASY_LANE: Skill[] = ["soma", "subtracao", "historia", "maior", "depois"];
+const HARD_LANE: Skill[] = ["soma3", "dobro", "faltam"];
+
+function StoryCard({ prompt }: { prompt: string }) {
+  const found = prompt.match(/^Trecho: (.+?)\. (.+?)\. (Quem\?|Onde\?|Escreva o que houve\.)$/);
+  if (!found) return null;
+  return (
+    <blockquote className="mt-2 border-l-2 border-line pl-3">
+      <p>{found[1]}.</p>
+      <p>{found[2]}.</p>
+      <p className="mt-1 text-muted">{found[3].replace(/\.$/, "")}</p>
+    </blockquote>
+  );
+}
+
+function SumDiagram({ prompt }: { prompt: string }) {
+  const found = prompt.match(/^Diagrama: (\d+) \+ (\d+)\?$/);
+  if (!found) return null;
+  const a = found[1];
+  const b = found[2];
+  return (
+    <svg viewBox="0 0 228 64" className="mt-2 h-16 w-56 text-fg" role="img" aria-label={`Diagrama de ${a} mais ${b}`}>
+      <rect x="4" y="12" width="52" height="40" rx="8" fill="none" stroke="currentColor" />
+      <text x="30" y="38" textAnchor="middle" fill="currentColor" fontSize="16">
+        {a}
+      </text>
+      <text x="74" y="38" textAnchor="middle" fill="currentColor" fontSize="18">
+        +
+      </text>
+      <rect x="92" y="12" width="52" height="40" rx="8" fill="none" stroke="currentColor" />
+      <text x="118" y="38" textAnchor="middle" fill="currentColor" fontSize="16">
+        {b}
+      </text>
+      <text x="162" y="38" textAnchor="middle" fill="currentColor" fontSize="18">
+        =
+      </text>
+      <rect x="176" y="12" width="48" height="40" rx="8" fill="none" stroke="currentColor" />
+      <text x="200" y="38" textAnchor="middle" fill="currentColor" fontSize="16">
+        ?
+      </text>
+    </svg>
+  );
+}
+
+function LessonMap({ skills }: { skills: readonly Skill[] }) {
+  const lanes = [
+    { title: "Fácil", items: EASY_LANE },
+    { title: "Figura", items: ["diagrama"] as Skill[] },
+    { title: "Difícil", items: HARD_LANE },
+  ];
+  return (
+    <div className="mt-3 grid gap-2 sm:grid-cols-3">
+      {lanes.map((lane) => (
+        <div key={lane.title} className="rounded-md border border-line px-3 py-3">
+          <p className="text-xs tracking-wide text-muted uppercase">{lane.title}</p>
+          <ol className="mt-2">
+            {lane.items.map((skill, index) => {
+              const known = skills.includes(skill);
+              return (
+                <li key={skill} className="flex items-center gap-2 py-1 text-sm">
+                  <span className={known ? "size-2 rounded-full bg-accent" : "size-2 rounded-full border border-line"} />
+                  <span className={known ? "" : "text-muted"}>
+                    {index > 0 ? "→ " : ""}
+                    {SKILL_LESSON[skill].split(":")[0]}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function readLog(value: unknown): LogLine | null {
   if (!value || typeof value !== "object") return null;
   const line = value as LogLine;
@@ -213,7 +294,7 @@ function cleanPolicy(value: unknown): Policy | null {
   if (!value || typeof value !== "object") return null;
   const policy = value as Policy;
   if (typeof policy.prompt !== "string" || !Array.isArray(policy.skills)) return null;
-  const skills = policy.skills.filter((skill): skill is Skill => (SKILL_ORDER as readonly string[]).includes(skill));
+  const skills = policy.skills.filter((skill): skill is Skill => (LESSON_ORDER as readonly string[]).includes(skill));
   const version = Number.isFinite(policy.version) ? policy.version : skills.length;
   return { version, skills, prompt: policy.prompt };
 }
@@ -222,7 +303,7 @@ function cleanItem(value: unknown): ExamItem | null {
   if (!value || typeof value !== "object") return null;
   const item = value as ExamItem;
   if (typeof item.id !== "string" || typeof item.prompt !== "string" || typeof item.answer !== "string") return null;
-  if (!(SKILL_ORDER as readonly string[]).includes(item.skill)) return null;
+  if (!(LESSON_ORDER as readonly string[]).includes(item.skill)) return null;
   return item;
 }
 
@@ -370,6 +451,8 @@ export function AetherApp() {
   const [asked, setAsked] = useState("");
   const [running, setRunning] = useState(false);
   const [halt, setHalt] = useState<string | null>(null);
+  const [proving, setProving] = useState(false);
+  const [prova, setProva] = useState<{ hit: number; total: number; rows: ProvaRow[] } | null>(null);
   const [jobs, setJobs] = useState<GpuJob[]>([]);
   const [remotes, setRemotes] = useState<Remote[]>([]);
   const [keys, setKeys] = useState<Record<string, string>>({});
@@ -389,7 +472,9 @@ export function AetherApp() {
   const logSeq = useRef(1);
   const chatSeq = useRef(1);
   const stepping = useRef(false);
+  const provingRef = useRef(false);
   const touched = useRef(false);
+  const runningRef = useRef(false);
 
   function pushChat(lines: Array<{ who: ChatWho; text: string }>) {
     if (lines.length === 0) return;
@@ -471,7 +556,7 @@ export function AetherApp() {
           setChat(lines);
           chatSeq.current = lines.reduce((max, line) => Math.max(max, line.id), 0) + 1;
         }
-        if (typeof saved.halt === "string") setHalt(saved.halt);
+        if (typeof saved.halt === "string" && !saved.halt.includes("já acabou") && !saved.halt.includes("já criou")) setHalt(saved.halt);
         if (Array.isArray(saved.jobs)) {
           setJobs(
             saved.jobs.filter(
@@ -515,7 +600,7 @@ export function AetherApp() {
         setItems(active.exam.items);
         setStamps(bundles.map((bundle) => stampView(bundle.exam)));
         setPoints(bundles.map((bundle) => pointFromStamp(bundle.exam)));
-        setHalt(active.exam.policy.skills.length >= SKILL_ORDER.length ? "O exame já acabou. Aperte Zerar para começar de novo." : null);
+        setHalt(null);
         if (!restoreBundle(active)) {
           addLog("O checkpoint guardado não casou com o alfabeto deste exame. Zere para gravar de novo.");
         }
@@ -553,96 +638,101 @@ export function AetherApp() {
     return () => window.clearTimeout(id);
   }, [running, tick]);
 
-  function performStep() {
-    if (stepping.current) return;
+  async function performStep() {
+    if (stepping.current || provingRef.current) return;
     stepping.current = true;
+    const token = intentRef.current;
+    const alive = () => runningRef.current && token === intentRef.current;
     try {
-      const step = improve(policy, items);
+      const drafted =
+        modelRef.current && curriculumDone(policy.skills) ? draftQuestion(modelRef.current) : "";
+      const step = improve(policy, items, drafted);
       const question = step.added[0]?.prompt ?? null;
       const lines: Array<{ who: ChatWho; text: string }> = [];
       if (question) lines.push({ who: "pergunta", text: question });
       let note = step.note;
       if (step.skill) note = `${step.note} Antigos ${pct(step.retainedAfter)}, novos ${pct(step.novelAfter)}.`;
-      if (step.accepted && question) {
-        const nextItems = [...items, ...step.added];
-        const answer = apply(step.policy.skills, question);
-        setItems(nextItems);
-        setPolicy(step.policy);
-        setHalt(null);
-        setPoints((prev) => [
-          ...prev,
-          {
-            ciclo: step.policy.version,
-            nivel: Math.round(step.after * 100),
-            retido: Math.round(step.retainedAfter * 100),
-            novo: Math.round(step.novelAfter * 100),
-          },
-        ]);
-        try {
-          const trained = trainLesson(
-            modelRef.current,
-            step.policy,
-            nextItems,
-            { prompt: question, answer },
-            fileRef.current?.step ?? 0,
-          );
-          const bundle: CheckpointBundle = {
-            aether: 1,
-            exam: {
-              version: step.policy.version,
-              previousVersion: policy.version,
-              at: new Date().toISOString(),
-              policy: step.policy,
-              items: nextItems,
-              retained: step.retainedAfter,
-              novel: step.novelAfter,
-              before: step.before,
-              after: step.after,
-              delta: step.after - step.before,
-              loss: trained.loss,
-              trainerStep: trained.file.step,
-            },
-            model: trained.file,
-          };
-          const bundles = [...historyRef.current.filter((row) => row.exam.version < bundle.exam.version), bundle];
-          historyRef.current = bundles;
-          setStamps(bundles.map((row) => stampView(row.exam)));
-          rememberModel(trained.model, trained.file);
-          note = `${note} Treinador: ${trained.steps} passos, perda ${lossLabel(trained.loss)}, passo ${trained.file.step}.`;
-          lines.push({ who: "exame", text: answer });
-          lines.push({
-            who: "nota",
-            text: `Ficou. ${answer}`,
-          });
-          const gen = saveGen.current;
-          const intent = claimIntent();
-          void publishBundle(bundle, bundles, gen, intent, (disk, stored) => {
-            if (gen !== saveGen.current || intent !== intentRef.current) return;
-            const extra = !stored
-              ? "Não deu para gravar o checkpoint no navegador."
-              : disk
-                ? `Checkpoint da versão ${bundle.exam.version} gravado no navegador e no servidor.`
-                : `Checkpoint da versão ${bundle.exam.version} gravado no navegador. A cópia no servidor não ficou.`;
-            addLog(extra);
-          });
-        } catch {
-          note = `${step.note} O treinador não deu o passo. A versão do exame ficou, sem checkpoint novo.`;
-          lines.push({ who: "exame", text: answer });
-          lines.push({ who: "nota", text: "A frase entrou no exame, mas o peso não foi gravado." });
-        }
-      } else {
+      if (!(step.accepted && question)) {
+        runningRef.current = false;
         setRunning(false);
-        const stop =
-          step.skill === null ? "O exame já acabou. Aperte Zerar para começar de novo." : step.note;
+        const stop = step.note;
         setHalt(stop);
         lines.push({
           who: "nota",
-          text: step.skill === null ? "Pare. Não há pergunta nova. Aperte Zerar para começar de novo." : "Não ficou. A resposta anterior continua.",
+          text: step.skill === null ? stop : "Não ficou. A resposta anterior continua.",
         });
+        pushChat(lines);
+        addLog(note);
+        return;
       }
+      const nextItems = [...items, ...step.added];
+      const answer = apply(step.policy.skills, question);
+      setItems(nextItems);
+      setPolicy(step.policy);
+      setHalt(null);
+      setPoints((prev) => [
+        ...prev,
+        {
+          ciclo: step.policy.version,
+          nivel: Math.round(step.after * 100),
+          retido: Math.round(step.retainedAfter * 100),
+          novo: Math.round(step.novelAfter * 100),
+        },
+      ]);
+      lines.push({ who: "exame", text: answer });
       pushChat(lines);
-      addLog(note);
+      addLog(`${note} Escrevendo a frase…`);
+      try {
+        const trained = await trainLessonLive(modelRef.current, step.policy, nextItems, { prompt: question, answer }, fileRef.current?.step ?? 0, alive);
+        if (!alive()) return;
+        const bundle: CheckpointBundle = {
+          aether: 1,
+          exam: {
+            version: step.policy.version,
+            previousVersion: policy.version,
+            at: new Date().toISOString(),
+            policy: step.policy,
+            items: nextItems,
+            retained: step.retainedAfter,
+            novel: step.novelAfter,
+            before: step.before,
+            after: step.after,
+            delta: step.after - step.before,
+            loss: trained.loss,
+            trainerStep: trained.file.step,
+          },
+          model: trained.file,
+        };
+        const bundles = [...historyRef.current.filter((row) => row.exam.version < bundle.exam.version), bundle];
+        historyRef.current = bundles;
+        setStamps(bundles.map((row) => stampView(row.exam)));
+        rememberModel(trained.model, trained.file);
+        const said = trained.said?.trim() ?? "";
+        pushChat([{ who: "modelo", text: said.length > 0 ? said : "Ele não escreveu a frase." }]);
+        addLog(
+          trained.ok
+            ? `Versão ${bundle.exam.version}: ele escreveu a frase certa. Perda ${lossLabel(trained.loss)}, passo ${trained.file.step}.`
+            : `Versão ${bundle.exam.version}: ele escreveu "${said.length > 0 ? said : "nada"}". O exame pedia outra frase. Perda ${lossLabel(trained.loss)}, passo ${trained.file.step}.`,
+        );
+        const gen = saveGen.current;
+        const intent = claimIntent();
+        void publishBundle(bundle, bundles, gen, intent, (disk, stored) => {
+          if (gen !== saveGen.current || intent !== intentRef.current) return;
+          const extra = !stored
+            ? "Não deu para gravar o checkpoint no navegador."
+            : disk
+              ? `Checkpoint da versão ${bundle.exam.version} gravado no navegador e no servidor.`
+              : `Checkpoint da versão ${bundle.exam.version} gravado no navegador. A cópia no servidor não ficou.`;
+          addLog(extra);
+        });
+      } catch {
+        if (!alive()) return;
+        addLog(`${step.note} O treinador não deu o passo. A versão do exame ficou, sem checkpoint novo.`);
+        pushChat([{ who: "nota", text: "A frase entrou no exame, mas o peso não foi gravado." }]);
+      }
     } catch {
+      if (token !== intentRef.current) return;
+      runningRef.current = false;
       setRunning(false);
       addLog("Esse passo falhou. O exame anterior continua. Se nada mudar, aperte Zerar.");
     } finally {
@@ -653,7 +743,7 @@ export function AetherApp() {
   useEffect(() => {
     if (!running || tick === 0 || applied.current === tick) return;
     applied.current = tick;
-    performStep();
+    void performStep();
   }, [running, tick, policy, items]);
 
   const report = useMemo(() => grade(policy.skills, items), [policy.skills, items]);
@@ -662,19 +752,24 @@ export function AetherApp() {
 
   function onEvolve() {
     touched.current = true;
-    if (policy.skills.length >= SKILL_ORDER.length) {
-      const text = "O exame já acabou. Aperte Zerar para começar de novo.";
-      setRunning(false);
-      setHalt(text);
-      addLog(text);
-      return;
+    if (provingRef.current) return;
+    const next = !runningRef.current;
+    runningRef.current = next;
+    setRunning(next);
+    if (next) {
+      addLog("Ciclo ligado.");
+      setTick((value) => value + 1);
+    } else {
+      claimIntent();
+      addLog("Ciclo pausado.");
     }
-    setRunning((value) => !value);
-    if (!running) addLog("Ciclo ligado.");
   }
 
   function reset() {
     touched.current = true;
+    provingRef.current = false;
+    setProving(false);
+    runningRef.current = false;
     setRunning(false);
     setPolicy(emptyPolicy());
     setItems(examBank());
@@ -692,6 +787,7 @@ export function AetherApp() {
     const intent = claimIntent();
     void resetStore(saveGen.current, intent);
     addLog("Exame zerado. Nenhuma lição no prompt.");
+    setProva(null);
   }
 
   async function rollback(version: number) {
@@ -699,6 +795,7 @@ export function AetherApp() {
     const next = historyRef.current.filter((bundle) => bundle.exam.version <= version);
     const chosen = next[next.length - 1];
     if (!chosen || next.length === historyRef.current.length) return;
+    runningRef.current = false;
     setRunning(false);
     const gen = saveGen.current;
     const intent = claimIntent();
@@ -715,7 +812,7 @@ export function AetherApp() {
     setPoints(next.map((bundle) => pointFromStamp(bundle.exam)));
     setTick(0);
     applied.current = 0;
-    setHalt(chosen.exam.policy.skills.length >= SKILL_ORDER.length ? "O exame já acabou. Aperte Zerar para começar de novo." : null);
+    setHalt(null);
     const restored = restoreBundle(chosen);
     addLog(
       restored
@@ -737,6 +834,50 @@ export function AetherApp() {
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
+  }
+
+  async function runSeriousTest() {
+    if (provingRef.current) return;
+    touched.current = true;
+    if (policy.skills.length === 0) {
+      addLog("A prova espera ao menos uma lição. Aperte Evoluir.");
+      return;
+    }
+    if (!modelRef.current) {
+      addLog("A prova precisa de um peso. Espere uma versão terminar de escrever.");
+      setProva({ hit: 0, total: 0, rows: [] });
+      return;
+    }
+    runningRef.current = false;
+    setRunning(false);
+    claimIntent();
+    provingRef.current = true;
+    setProving(true);
+    const paper = seriousPaper(policy.skills, new Set(items.map((item) => item.prompt)));
+    const rows: ProvaRow[] = [];
+    let hit = 0;
+    setProva({ hit: 0, total: paper.length, rows: [] });
+    try {
+      for (const item of paper) {
+        if (!provingRef.current || !modelRef.current) return;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const said = recite(modelRef.current, item.prompt, item.answer).trim();
+        const ok = said === item.answer;
+        if (ok) hit += 1;
+        rows.push({
+          skill: SKILL_LESSON[item.skill].split(":")[0],
+          prompt: item.prompt,
+          answer: item.answer,
+          said,
+          ok,
+        });
+        setProva({ hit, total: paper.length, rows: [...rows] });
+      }
+      addLog(`Prova séria: ${hit} de ${paper.length}. Frases novas, sem treinar na hora.`);
+    } finally {
+      provingRef.current = false;
+      setProving(false);
+    }
   }
 
   function askTyped() {
@@ -809,6 +950,13 @@ export function AetherApp() {
           <div>
             <p className="text-xs font-medium tracking-widest text-muted uppercase">Núcleo</p>
             <h1 className="mt-2 font-display text-5xl leading-none tracking-tight">AetherForge</h1>
+            <Link
+              to="/folio"
+              className="mt-4 inline-flex h-12 items-center gap-2 rounded-md bg-accent px-5 text-sm font-medium text-accent-fg"
+            >
+              <Play className="size-4" aria-hidden="true" />
+              Abrir Folio
+            </Link>
           </div>
           <p className="max-w-md text-sm leading-relaxed text-muted">
             A versão só entra se a nota sobe e os itens antigos não pioram. O treinador pequeno grava o checkpoint. Sem chave aceita, a GPU é recusada.
@@ -830,9 +978,6 @@ export function AetherApp() {
               {item.label}
             </button>
           ))}
-          <Link to="/folio" className="inline-flex h-11 shrink-0 items-center px-3 text-sm text-muted">
-            Folio
-          </Link>
         </div>
       </header>
 
@@ -868,10 +1013,22 @@ export function AetherApp() {
                 <button
                   type="button"
                   onClick={reset}
-                  className="inline-flex h-11 items-center gap-2 rounded-md border border-line px-4 text-sm font-medium"
+                  className={
+                    halt?.includes("já criou")
+                      ? "inline-flex h-11 items-center gap-2 rounded-md bg-accent px-4 text-sm font-medium text-accent-fg"
+                      : "inline-flex h-11 items-center gap-2 rounded-md border border-line px-4 text-sm font-medium"
+                  }
                 >
                   <RotateCcw className="size-4" />
                   Zerar
+                </button>
+                <button
+                  type="button"
+                  disabled={proving || policy.skills.length === 0}
+                  onClick={() => void runSeriousTest()}
+                  className="inline-flex h-11 items-center rounded-md border border-line px-4 text-sm font-medium disabled:opacity-50"
+                >
+                  {proving ? "Provando…" : "Prova séria"}
                 </button>
                 <button
                   type="button"
@@ -883,8 +1040,31 @@ export function AetherApp() {
                   Baixar checkpoint
                 </button>
               </div>
-              {(halt || policy.skills.length >= SKILL_ORDER.length) && (
-                <p className="mt-2 px-1 text-sm text-muted">{halt ?? "O exame já acabou. Aperte Zerar para começar de novo."}</p>
+              {halt && <p className="mt-2 px-1 text-sm text-muted">{halt}</p>}
+              {!halt && policy.skills.includes("soma") && policy.skills.includes("subtracao") && !curriculumDone(policy.skills) && (
+                <p className="mt-2 px-1 text-sm text-muted">O começo foi fácil. Agora ele escreve sobre trechos de história, vê o diagrama e segue com perguntas difíceis e fáceis.</p>
+              )}
+              {!halt && curriculumDone(policy.skills) && (
+                <p className="mt-2 px-1 text-sm text-muted">Ele cria perguntas difíceis e fáceis.</p>
+              )}
+              {prova && (
+                <div className="mt-3 border-t border-line px-1 pt-3">
+                  <p className="text-sm">
+                    Prova do peso: {prova.hit} de {prova.total || "—"}
+                  </p>
+                  <p className="mt-1 text-sm text-muted">Frases novas, uma por lição já aprendida. Durante a prova ele não treina. A nota acima continua sendo a regra.</p>
+                  <ul className="mt-2 max-h-64 overflow-auto">
+                    {prova.rows.map((row) => (
+                      <li key={row.prompt} className="border-t border-line py-2 text-sm">
+                        <p>
+                          {row.skill} · {row.ok ? "certo" : "errou"}
+                        </p>
+                        <p className="mt-1 text-muted">Pediu: {row.answer}</p>
+                        <p className="text-muted">Escreveu: {row.said.length > 0 ? row.said : "nada"}</p>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               )}
               {running && <p className="mt-2 px-1 text-sm text-muted">O ciclo está andando. A primeira resposta leva um instante.</p>}
               {checkpoint && (
@@ -944,7 +1124,12 @@ export function AetherApp() {
                     <p className="text-xs tracking-wide text-muted uppercase">
                       {line.who === "pergunta" ? "Pergunta" : line.who === "exame" ? "Exame" : line.who === "modelo" ? "Frase" : "Prova"}
                     </p>
-                    <p className={line.who === "nota" ? "mt-1 text-muted" : "mt-1"}>{line.text}</p>
+                    {line.who === "pergunta" && line.text.startsWith("Trecho:") ? (
+                      <StoryCard prompt={line.text} />
+                    ) : (
+                      <p className={line.who === "nota" ? "mt-1 text-muted" : "mt-1"}>{line.text}</p>
+                    )}
+                    {line.who === "pergunta" ? <SumDiagram prompt={line.text} /> : null}
                   </li>
                 ))
               )}
@@ -977,7 +1162,7 @@ export function AetherApp() {
           <section className="rounded-xl border border-line bg-surface p-3">
             <h2 className="px-1 font-display text-2xl leading-none">Métodos</h2>
             <p className="mt-2 px-1 text-sm text-muted">
-              Quando o exame aceita uma versão, o treinador do Folio dá {TRAIN_STEPS} passos no currículo aceito e grava peso, exame e versão. Se a nota não sobe, nada disso é gravado.
+              Quando o exame aceita uma versão, o treinador dá {TRAIN_STEPS} passos nas frases recentes e mais uma passagem na frase nova. Se a nota não sobe, nada disso é gravado.
             </p>
             {checkpoint ? (
               <p className="mt-2 px-1 text-sm text-muted">
@@ -1018,6 +1203,7 @@ export function AetherApp() {
         {tab === "evolucao" && (
           <section className="rounded-xl border border-line bg-surface p-3">
             <h2 className="px-1 font-display text-2xl leading-none">Prompt da versão {policy.version}</h2>
+            <LessonMap skills={policy.skills} />
             {halt && <p className="mt-2 px-1 text-sm text-muted">{halt}</p>}
             <div className="mt-3 h-36">
               {splitChart ? (
@@ -1040,7 +1226,7 @@ export function AetherApp() {
             )}
             <pre className="mt-3 overflow-auto rounded-md border border-line bg-bg p-3 text-sm leading-relaxed whitespace-pre-wrap">{policy.prompt}</pre>
             <ul className="mt-3">
-              {SKILL_ORDER.map((skill) => (
+              {LESSON_ORDER.map((skill) => (
                 <li key={skill} className="flex items-start justify-between gap-3 border-t border-line px-1 py-3 text-sm">
                   <span>{SKILL_LESSON[skill]}</span>
                   <span className="shrink-0 text-muted">{policy.skills.includes(skill) ? "na versão" : "ainda falha"}</span>

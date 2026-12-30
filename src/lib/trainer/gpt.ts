@@ -509,24 +509,50 @@ export class TinyGpt {
     return this.learn(data, starts);
   }
 
-  /** Learn only the characters of `answer`, which starts right after `prefix`. */
-  drillAnswer(prefix: string, answer: string, rounds: number): number {
+  /** Windows aligned with generate: each letter is predicted from the 64 chars before it. */
+  private drillStarts(prefix: string, answer: string): { starts: number[]; data: Int32Array } {
     const packed = prefix + answer;
     const data = this.encode(packed);
     const context = this.spec.context;
     if (prefix.length < context || data.length < context + 1) throw new Error("Corpus menor que o contexto.");
+    const starts: number[] = [];
+    for (let k = 0; k < answer.length; k++) {
+      const start = prefix.length + k - context;
+      if (start >= 0) starts.push(start);
+    }
+    if (starts.length === 0) throw new Error("Corpus menor que o contexto.");
+    return { starts, data };
+  }
+
+  /** Learn only the characters of `answer`, which starts right after `prefix`. */
+  drillAnswer(prefix: string, answer: string, rounds: number): number {
+    const { starts, data } = this.drillStarts(prefix, answer);
+    const predictFrom = this.spec.context - 1;
+    let loss = 0;
+    const turns = Math.max(1, rounds);
+    for (let round = 0; round < turns; round++) loss = this.learn(data, starts, predictFrom);
+    return loss;
+  }
+
+  /** Same drill, but yields between passes so clicks still land. */
+  async drillAnswerLive(
+    prefix: string,
+    answer: string,
+    rounds: number,
+    alive: () => boolean,
+  ): Promise<{ loss: number; steps: number }> {
+    const { starts, data } = this.drillStarts(prefix, answer);
+    const predictFrom = this.spec.context - 1;
     let loss = 0;
     let seen = 0;
     const turns = Math.max(1, rounds);
     for (let round = 0; round < turns; round++) {
-      for (let k = 0; k < answer.length; k++) {
-        const start = prefix.length + k - context;
-        if (start < 0) continue;
-        loss += this.learn(data, [start], context - 1);
-        seen += 1;
-      }
+      if (!alive()) return { loss, steps: seen };
+      loss = this.learn(data, starts, predictFrom);
+      seen += 1;
+      await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    return seen === 0 ? 0 : loss / seen;
+    return { loss, steps: seen };
   }
 
   /** Extra steps on a missed word. Stops early if the word is now right. Capped. */
@@ -797,7 +823,7 @@ export class TinyGpt {
       const target = targets[n];
       const pStar = dLogits[lb + target] * inv;
       loss += -Math.log(Math.max(pStar, 1e-8));
-      const invT = 1 / t;
+      const invT = 1 / count;
       for (let v = 0; v < V; v++) {
         const p = dLogits[lb + v] * inv;
         dLogits[lb + v] = (p - (v === target ? 1 : 0)) * invT;

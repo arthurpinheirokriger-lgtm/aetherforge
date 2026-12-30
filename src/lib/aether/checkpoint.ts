@@ -2,7 +2,7 @@ import type { ExamItem, Policy } from "./engine.ts";
 import { TinyGpt, type ModelFile } from "../trainer/gpt.ts";
 import { SKILL_ORDER, examBank, policyPrompt } from "./engine.ts";
 
-export const TRAIN_STEPS = 8;
+export const TRAIN_STEPS = 4;
 
 export type ExamStamp = {
   version: number;
@@ -51,13 +51,12 @@ export function trainerSeed(): string {
 
 export function curriculum(policy: Policy, items: readonly ExamItem[]): string {
   const known = new Set(policy.skills);
+  const recent = items.filter((item) => known.has(item.skill) && item.holdout !== true).slice(-8);
   const lines = [policy.prompt];
-  for (const item of items) {
-    if (!known.has(item.skill)) continue;
-    lines.push(`Pergunta: ${item.prompt}`, `Resposta: ${item.answer}`);
-  }
+  for (const item of recent) lines.push(`Pergunta: ${item.prompt}`, `Resposta: ${item.answer}`);
   const text = lines.join("\n");
-  return text.length >= 80 ? text : `${text}\n${trainerSeed()}`;
+  if (text.length >= 80) return text;
+  return `${text}\nPergunta: Soma de 2 e 2?\nResposta: A soma de 2 e 2 é 4.`;
 }
 
 export function trainMore(
@@ -88,6 +87,17 @@ export function recite(model: TinyGpt, prompt: string, answer: string): string {
   const prefix = contextPrefix(answerCue(prompt), model.spec?.context ?? 64);
   try {
     const raw = model.generate(prefix, Math.max(answer.length, 8), 0);
+    return raw.slice(prefix.length).split("\n")[0]?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** A short draft the model writes when it is its turn to invent a question. */
+export function draftQuestion(model: TinyGpt): string {
+  const prefix = contextPrefix("Pergunta: ", model.spec?.context ?? 64);
+  try {
+    const raw = model.generate(prefix, 16, 0);
     return raw.slice(prefix.length).split("\n")[0]?.trim() ?? "";
   } catch {
     return "";
@@ -129,4 +139,73 @@ export function trainLesson(
   const loss = taught.steps > 0 ? taught.loss : base.loss;
   const file = base.model.exportFile(stepOffset + steps, loss);
   return { model: base.model, loss, file, said: taught.said, ok: taught.ok, steps };
+}
+
+function waitTurn(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** Same lesson as trainLesson, but it pauses between steps so the painel stays clickable. */
+export async function trainLessonLive(
+  model: TinyGpt | null,
+  policy: Policy,
+  items: readonly ExamItem[],
+  focus: { prompt: string; answer: string } | null,
+  stepOffset: number,
+  alive: () => boolean,
+): Promise<{ model: TinyGpt; loss: number; file: ModelFile; said: string | null; ok: boolean; steps: number; stopped: boolean }> {
+  const current = model ?? TinyGpt.fromText(trainerSeed());
+  const data = current.encode(curriculum(policy, items));
+  let loss = 0;
+  let steps = 0;
+  for (let i = 0; i < TRAIN_STEPS; i++) {
+    if (!alive()) {
+      return { model: current, loss, file: current.exportFile(stepOffset + steps, loss), said: null, ok: false, steps, stopped: true };
+    }
+    loss = current.trainStep(data);
+    steps += 1;
+    await waitTurn();
+  }
+  if (!focus || !alive()) {
+    return {
+      model: current,
+      loss,
+      file: current.exportFile(stepOffset + steps, loss),
+      said: null,
+      ok: false,
+      steps,
+      stopped: !alive(),
+    };
+  }
+  const previousLr = current.spec.lr;
+  current.spec.lr = 0.01;
+  const prefix = contextPrefix(answerCue(focus.prompt), current.spec.context);
+  let said = "";
+  const passes = 40;
+  try {
+    for (let round = 0; round < passes; round++) {
+      if (!alive()) break;
+      const drilled = await current.drillAnswerLive(prefix, focus.answer, 1, alive);
+      if (drilled.steps > 0) loss = drilled.loss;
+      steps += drilled.steps;
+      if ((round + 1) % 8 === 0 || round + 1 === passes) {
+        if (!alive()) break;
+        said = recite(current, focus.prompt, focus.answer);
+        if (said === focus.answer) break;
+      }
+    }
+  } finally {
+    current.spec.lr = previousLr;
+  }
+  const stopped = !alive();
+  if (!stopped && said !== focus.answer) said = recite(current, focus.prompt, focus.answer);
+  return {
+    model: current,
+    loss,
+    file: current.exportFile(stepOffset + steps, loss),
+    said: stopped ? "" : said,
+    ok: said === focus.answer && !stopped,
+    steps,
+    stopped,
+  };
 }

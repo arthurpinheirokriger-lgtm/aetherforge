@@ -34,6 +34,22 @@ function downloadProgram(event: MouseEvent<HTMLAnchorElement>) {
   link.remove();
 }
 
+function within<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
+  });
+}
+
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("folio-notebook", 1);
@@ -201,7 +217,7 @@ export function FolioApp() {
   useEffect(() => {
     let cancel = false;
     (async () => {
-      const stored = (await readNotebook()) ?? readLocalNotebook();
+      const stored = (await within(readNotebook(), 700, null)) ?? readLocalNotebook();
       if (cancel) return;
       if (stored?.lang === "pt" || stored?.lang === "en") setLang(stored.lang);
       if (typeof stored?.prompt === "string") setPrompt(stored.prompt);
@@ -211,14 +227,14 @@ export function FolioApp() {
       if (version !== 1) {
         try {
           const prefix = portIdPrefix(window.location.pathname) ?? "";
-          const response = await fetch(`${prefix}/caderno/artigos.json`);
-          if (!response.ok) throw new Error(String(response.status));
+          const response = await within(fetch(`${prefix}/caderno/artigos.json`), 12000, null as Response | null);
+          if (!response?.ok) throw new Error("caderno");
           const payload = (await response.json()) as { articles?: unknown[] };
           const incoming = keptArticles(payload.articles);
           next = mergeArticles(next, incoming);
           version = 1;
         } catch {
-          if (!cancel) setNotice("Não consegui abrir o caderno completo. Tente de novo.");
+          if (!cancel) setNotice("Não consegui abrir o caderno completo. O Folio abre mesmo assim.");
         }
       }
       if (cancel) return;
@@ -623,24 +639,6 @@ type WorkerMsg =
     setStepTarget(null);
   }
 
-  if (!hydrated) {
-    return (
-      <main className="mx-auto max-w-6xl px-4 py-10">
-        <p className="text-xs font-medium tracking-widest text-muted uppercase">Laboratório</p>
-        <h1 className="mt-2 font-display text-5xl leading-none tracking-tight">Folio</h1>
-        <p className="mt-3 text-sm text-muted">Abrindo o caderno…</p>
-        <a
-          href="/baixar/Folio-Programa.dmg"
-          download="Folio-Programa.dmg"
-          onClick={downloadProgram}
-          className="mt-6 inline-flex h-11 items-center rounded-md bg-accent px-4 text-sm font-medium text-accent-fg"
-        >
-          Baixar o programa
-        </a>
-      </main>
-    );
-  }
-
   const canTrain = status !== "running" && !seeding;
 
   return (
@@ -650,6 +648,9 @@ type WorkerMsg =
           <p className="text-xs font-medium tracking-widest text-muted uppercase">Laboratório</p>
           <h1 className="mt-2 font-display text-5xl leading-none tracking-tight text-balance">Folio</h1>
           <nav className="mt-3 flex gap-4 text-sm">
+            <Link to="/" className="text-muted">
+              Treino
+            </Link>
             <span>Caderno</span>
             <Link to="/forja" className="text-muted">
               Forja
@@ -677,7 +678,9 @@ type WorkerMsg =
           <div className="flex items-center justify-between gap-3 px-1">
             <h2 className="font-display text-2xl leading-none">Caderno</h2>
             <p className="text-sm text-muted tabular-nums">
-              {articles.length} {articles.length === 1 ? "artigo" : "artigos"} · {formatNum(text.length)} caracteres
+              {hydrated
+                ? `${articles.length} ${articles.length === 1 ? "artigo" : "artigos"} · ${formatNum(text.length)} caracteres`
+                : "Abrindo o caderno…"}
             </p>
           </div>
 
